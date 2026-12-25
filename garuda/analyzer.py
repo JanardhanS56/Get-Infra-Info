@@ -48,59 +48,72 @@ def compute_infrastructure_score(
     area_sq_km: float = 100.0,
 ) -> Tuple[str, int]:
     """
-    Scores infrastructure coverage on a scale of 0 to 100 based on presence
-    of emergency services, healthcare, education, financial access, and mobility.
+    Scores infrastructure coverage on a scale of 0 to 100 based on density-normalized
+    presence of emergency services, healthcare, education, financial access, and mobility.
     """
+    # Normalize raw counts to a 100 km² baseline so custom sector sizes score fairly
+    scale = 100.0 / max(area_sq_km, 0.1)
     score = 0
 
+    hospitals = critical.hospitals * scale
+    clinics_pharm = (critical.clinics + critical.pharmacies) * scale
+    police = critical.police_stations * scale
+    fire = critical.fire_stations * scale
+    schools = critical.schools * scale
+    colleges = critical.colleges_universities * scale
+    major_roads = (roads.motorway_trunk + roads.primary_secondary) * scale
+    railways = roads.railways * scale
+    pedestrian = roads.pedestrian_cycleways * scale
+    banks = civic.banks_and_atms * scale
+    fuel = civic.fuel_charging_stations * scale
+    markets = civic.supermarkets_markets * scale
+
     # Healthcare (up to 25 pts)
-    if critical.hospitals >= 5:
+    if hospitals >= 5:
         score += 20
-    elif critical.hospitals >= 1:
+    elif hospitals >= 1:
         score += 12
-    if critical.clinics + critical.pharmacies >= 10:
+    if clinics_pharm >= 10:
         score += 5
-    elif critical.clinics + critical.pharmacies >= 2:
+    elif clinics_pharm >= 2:
         score += 3
 
     # Emergency & Safety (up to 20 pts)
-    if critical.police_stations >= 2:
+    if police >= 2:
         score += 10
-    elif critical.police_stations >= 1:
+    elif police >= 1:
         score += 6
-    if critical.fire_stations >= 1:
+    if fire >= 1:
         score += 10
-    elif critical.police_stations >= 1:
-        score += 2
 
     # Education (up to 20 pts)
-    if critical.schools >= 15:
+    if schools >= 15:
         score += 12
-    elif critical.schools >= 3:
+    elif schools >= 3:
         score += 7
-    if critical.colleges_universities >= 2:
+    if colleges >= 2:
         score += 8
-    elif critical.colleges_universities >= 1:
+    elif colleges >= 1:
         score += 5
 
     # Mobility & Roads (up to 20 pts)
-    if roads.motorway_trunk + roads.primary_secondary >= 15:
+    if major_roads >= 15:
         score += 12
-    elif roads.motorway_trunk + roads.primary_secondary >= 3:
+    elif major_roads >= 3:
         score += 7
-    if roads.railways >= 1:
+    if railways >= 1:
         score += 4
-    if roads.pedestrian_cycleways >= 10:
+    if pedestrian >= 10:
         score += 4
 
     # Civic & Utilities (up to 15 pts)
-    if civic.banks_and_atms >= 10:
+    if banks >= 10:
         score += 8
-    elif civic.banks_and_atms >= 2:
+    elif banks >= 2:
         score += 4
-    if civic.fuel_charging_stations >= 4:
+    if fuel >= 4:
         score += 4
-    if civic.supermarkets_markets >= 4:
+    if markets >= 4:
         score += 3
 
     score = min(100, max(0, score))

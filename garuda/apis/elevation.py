@@ -1,5 +1,6 @@
-from typing import Dict, Any, Tuple, Optional
-import requests
+import concurrent.futures
+from typing import Tuple, Optional
+from .http_client import get_session, get_cached, set_cached
 
 WEATHER_CODE_MAP = {
     0: "Clear sky",
@@ -26,39 +27,56 @@ WEATHER_CODE_MAP = {
 }
 
 
-def fetch_elevation_and_weather(lat: float, lon: float, timeout: int = 8) -> Tuple[Optional[float], Optional[float], Optional[str]]:
-    """
-    Fetches elevation (meters above sea level) and current weather conditions
-    from the Open-Meteo public API.
-    
-    Returns:
-        (elevation_m, temperature_c, weather_description)
-    """
-    elevation_m = None
-    temperature_c = None
-    weather_desc = None
-
-    # Fetch elevation
+def _fetch_elevation(lat: float, lon: float, timeout: int) -> Optional[float]:
     try:
-        elev_url = f"https://api.open-meteo.com/v1/elevation?latitude={lat}&longitude={lon}"
-        r = requests.get(elev_url, timeout=timeout)
+        r = get_session().get(
+            "https://api.open-meteo.com/v1/elevation",
+            params={"latitude": lat, "longitude": lon},
+            timeout=timeout,
+        )
         if r.status_code == 200:
             elevations = r.json().get("elevation", [])
             if elevations:
-                elevation_m = round(float(elevations[0]), 1)
+                return round(float(elevations[0]), 1)
     except Exception:
         pass
+    return None
 
-    # Fetch weather
+
+def _fetch_weather(lat: float, lon: float, timeout: int) -> Tuple[Optional[float], Optional[str]]:
     try:
-        weather_url = f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,weather_code"
-        r = requests.get(weather_url, timeout=timeout)
+        r = get_session().get(
+            "https://api.open-meteo.com/v1/forecast",
+            params={"latitude": lat, "longitude": lon, "current": "temperature_2m,weather_code"},
+            timeout=timeout,
+        )
         if r.status_code == 200:
             current = r.json().get("current", {})
-            temperature_c = current.get("temperature_2m")
+            temp = current.get("temperature_2m")
             wcode = current.get("weather_code")
-            weather_desc = WEATHER_CODE_MAP.get(wcode, "Unknown conditions")
+            return temp, WEATHER_CODE_MAP.get(wcode, "Unknown conditions")
     except Exception:
         pass
+    return None, None
 
-    return elevation_m, temperature_c, weather_desc
+
+def fetch_elevation_and_weather(lat: float, lon: float, timeout: int = 6) -> Tuple[Optional[float], Optional[float], Optional[str]]:
+    """
+    Concurrently fetches elevation (meters above sea level) and current weather
+    from the Open-Meteo public API.
+    """
+    cache_key = f"meteo:{lat:.4f},{lon:.4f}"
+    cached = get_cached(cache_key)
+    if cached is not None:
+        return cached
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+        fut_elev = executor.submit(_fetch_elevation, lat, lon, timeout)
+        fut_weather = executor.submit(_fetch_weather, lat, lon, timeout)
+        elevation_m = fut_elev.result()
+        temperature_c, weather_desc = fut_weather.result()
+
+    result = (elevation_m, temperature_c, weather_desc)
+    if elevation_m is not None or temperature_c is not None:
+        set_cached(cache_key, result, ttl=180.0)
+    return result

@@ -1,9 +1,13 @@
+import concurrent.futures
 from typing import Dict, Any, Optional
 import requests
+from .http_client import get_cached, set_cached
 
 OVERPASS_MIRRORS = [
     "https://overpass-api.de/api/interpreter",
     "https://lz4.overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
 ]
 
 HEADERS = {
@@ -12,47 +16,100 @@ HEADERS = {
 }
 
 
-def run_overpass_query(query: str, timeout: int = 5) -> Optional[Dict[str, Any]]:
-    """
-    Executes an Overpass QL query across available mirrors with fast failover.
-    """
-    for mirror in OVERPASS_MIRRORS:
-        try:
-            resp = requests.post(
-                mirror,
-                data={"data": query},
-                headers=HEADERS,
-                timeout=(2.5, timeout),
-            )
-            if resp.status_code == 200:
-                return resp.json()
-        except Exception:
-            continue
+def _query_mirror(mirror: str, query: str, timeout: int) -> Optional[Dict[str, Any]]:
+    try:
+        resp = requests.post(
+            mirror,
+            data={"data": query},
+            headers=HEADERS,
+            timeout=(2.5, timeout),
+        )
+        if resp.status_code == 200:
+            return resp.json()
+    except Exception:
+        pass
     return None
+
+
+def run_overpass_query(query: str, timeout: int = 8) -> Optional[Dict[str, Any]]:
+    """
+    Races Overpass QL queries across available mirrors and returns the first valid response.
+    """
+    executor = concurrent.futures.ThreadPoolExecutor(max_workers=len(OVERPASS_MIRRORS))
+    try:
+        futures = [executor.submit(_query_mirror, m, query, timeout) for m in OVERPASS_MIRRORS]
+        for fut in concurrent.futures.as_completed(futures, timeout=timeout + 3):
+            res = fut.result()
+            if res is not None:
+                return res
+    except Exception:
+        pass
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
+    return None
+
+
+def _extract_count(elements: list, index: int) -> int:
+    """Safely extract an integer 'total' count from an Overpass count element."""
+    if index >= len(elements):
+        return 0
+    try:
+        return int(elements[index].get("tags", {}).get("total", 0))
+    except (ValueError, TypeError):
+        return 0
 
 
 def fetch_building_and_road_counts(south: float, west: float, north: float, east: float) -> Optional[Dict[str, int]]:
     """
-    Queries Overpass for building and highway way counts in bounding box.
+    Queries Overpass for building and highway tier counts in the bounding box.
     """
     bbox_str = f"{south:.6f},{west:.6f},{north:.6f},{east:.6f}"
-    
-    # Query total buildings & roads in a single combined batch
-    combined_query = f"""[out:json][timeout:10];
+    cache_key = f"op_counts:{bbox_str}"
+    cached = get_cached(cache_key)
+    if cached is not None:
+        return cached
+
+    combined_query = f"""[out:json][timeout:15];
 (
   way["building"]({bbox_str});
   relation["building"]({bbox_str});
 );
 out count;
+way["highway"]({bbox_str});
+out count;
+way["highway"~"^(motorway|motorway_link|trunk|trunk_link)$"]({bbox_str});
+out count;
+way["highway"~"^(primary|primary_link|secondary|secondary_link)$"]({bbox_str});
+out count;
+way["highway"~"^(tertiary|tertiary_link|residential|unclassified)$"]({bbox_str});
+out count;
+way["highway"~"^(service|living_street)$"]({bbox_str});
+out count;
+way["highway"~"^(pedestrian|footway|cycleway|path)$"]({bbox_str});
+out count;
+way["railway"]({bbox_str});
+out count;
 """
-    bld_data = run_overpass_query(combined_query, timeout=5)
-    if not bld_data or "elements" not in bld_data:
+    data = run_overpass_query(combined_query, timeout=12)
+    if not data or "elements" not in data:
         return None
 
-    results: Dict[str, int] = {}
-    if len(bld_data["elements"]) > 0:
-        results["total_buildings"] = int(bld_data["elements"][0].get("tags", {}).get("total", 0))
+    elements = data["elements"]
+    if not elements:
+        return None
 
+    results: Dict[str, int] = {
+        "total_buildings": _extract_count(elements, 0),
+        "total_roads": _extract_count(elements, 1),
+        "motorway_trunk": _extract_count(elements, 2),
+        "primary_secondary": _extract_count(elements, 3),
+        "tertiary_residential": _extract_count(elements, 4),
+        "service_living_street": _extract_count(elements, 5),
+        "pedestrian_cycleways": _extract_count(elements, 6),
+        "railways": _extract_count(elements, 7),
+    }
+
+    set_cached(cache_key, results)
     return results
 
 
@@ -61,7 +118,12 @@ def fetch_amenities_and_infrastructure(south: float, west: float, north: float, 
     Queries Overpass for tagged amenities, public facilities, and natural features.
     """
     bbox_str = f"{south:.6f},{west:.6f},{north:.6f},{east:.6f}"
-    query = f"""[out:json][timeout:10];
+    cache_key = f"op_amenities:{bbox_str}"
+    cached = get_cached(cache_key)
+    if cached is not None:
+        return cached
+
+    query = f"""[out:json][timeout:15];
 (
   nwr["amenity"~"^(hospital|clinic|doctors|pharmacy|police|fire_station|school|college|university|bank|atm|place_of_worship|fuel|charging_station|marketplace)$"]({bbox_str});
   nwr["shop"="supermarket"]({bbox_str});
@@ -71,7 +133,7 @@ def fetch_amenities_and_infrastructure(south: float, west: float, north: float, 
 );
 out tags;
 """
-    data = run_overpass_query(query, timeout=5)
+    data = run_overpass_query(query, timeout=12)
     if not data or "elements" not in data:
         return None
 
@@ -127,4 +189,5 @@ out tags;
         if leisure in ("park", "garden"):
             counts["parks_and_green"] += 1
 
+    set_cached(cache_key, counts)
     return counts

@@ -28,6 +28,7 @@ class PlaceInfo(BaseModel):
     elevation_m: Optional[float] = None
     current_temp_c: Optional[float] = None
     weather_condition: Optional[str] = None
+    is_fallback: bool = False
 
 
 class BuildingStats(BaseModel):
@@ -85,3 +86,6 @@ class AreaAnalysisReport(BaseModel):
     urbanization_index: str
     infrastructure_score: str
     analysis_timestamp: str
+    data_sources: Dict[str, str] = Field(default_factory=dict)
+    warnings: List[str] = Field(default_factory=list)
+    elapsed_seconds: float = 0.0

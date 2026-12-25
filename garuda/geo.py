@@ -5,13 +5,30 @@ EARTH_RADIUS_KM = 6371.0088
 
 
 def validate_coordinates(lat: float, lon: float) -> Tuple[bool, str]:
-    """Validate latitude and longitude ranges."""
+    """Validate latitude and longitude ranges, rejecting bool, NaN, and Inf."""
+    if isinstance(lat, bool) or isinstance(lon, bool):
+        return False, "Coordinates must be numbers, not booleans."
     if not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)):
         return False, "Coordinates must be numbers."
+    if math.isnan(lat) or math.isinf(lat) or math.isnan(lon) or math.isinf(lon):
+        return False, "Coordinates must be finite numbers."
     if lat < -90.0 or lat > 90.0:
         return False, f"Latitude {lat} is out of bounds (-90.0 to 90.0)."
     if lon < -180.0 or lon > 180.0:
         return False, f"Longitude {lon} is out of bounds (-180.0 to 180.0)."
+    return True, "Valid"
+
+
+def validate_side_length(side_length_km: float) -> Tuple[bool, str]:
+    """Validate sector side length in kilometers."""
+    if isinstance(side_length_km, bool) or not isinstance(side_length_km, (int, float)):
+        return False, "Sector size must be a number."
+    if math.isnan(side_length_km) or math.isinf(side_length_km):
+        return False, "Sector size must be a finite number."
+    if side_length_km <= 0.0:
+        return False, f"Sector size ({side_length_km} km) must be greater than 0."
+    if side_length_km > 200.0:
+        return False, f"Sector size ({side_length_km} km) exceeds maximum supported limit (200 km)."
     return True, "Valid"
 
 
@@ -31,7 +48,11 @@ def calculate_square_bbox(
     if not valid:
         raise ValueError(msg)
 
-    half_side = side_length_km / 2.0  # 5 km in each direction
+    valid_size, size_msg = validate_side_length(side_length_km)
+    if not valid_size:
+        raise ValueError(size_msg)
+
+    half_side = side_length_km / 2.0
 
     # Delta latitude in degrees
     d_lat_deg = (half_side / EARTH_RADIUS_KM) * (180.0 / math.pi)
@@ -46,14 +67,9 @@ def calculate_square_bbox(
     else:
         d_lon_deg = (half_side / (EARTH_RADIUS_KM * cos_lat)) * (180.0 / math.pi)
 
-    west = center_lon - d_lon_deg
-    east = center_lon + d_lon_deg
-
-    # Longitude normalization to [-180, 180]
-    if west < -180.0:
-        west += 360.0
-    if east > 180.0:
-        east -= 360.0
+    # Clamp longitude to [-180, 180] so west <= east always holds for API bboxes
+    west = max(-180.0, center_lon - d_lon_deg)
+    east = min(180.0, center_lon + d_lon_deg)
 
     return {
         "center_lat": round(center_lat, 6),

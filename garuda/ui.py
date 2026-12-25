@@ -11,12 +11,45 @@ console = Console()
 
 def display_banner():
     banner = Text(
-        "🦅 GARUDA SPATIAL INTELLIGENCE\n"
-        "10 km x 10 km (100 km²) Precision Area Reconnaissance",
+        "GARUDA SPATIAL INTELLIGENCE\n"
+        "Precision Sector Reconnaissance & Infrastructure CLI",
         style="bold cyan",
         justify="center",
     )
     console.print(Panel(banner, border_style="cyan", padding=(1, 2)))
+
+
+def display_notifications(report: AreaAnalysisReport):
+    """Display data source status badges and any fallback/API warnings."""
+    source_labels = {
+        "nominatim": "Nominatim",
+        "open_meteo": "Open-Meteo",
+        "overpass_counts": "OSM Counts",
+        "overpass_amenities": "OSM Amenities",
+    }
+    status_text = Text()
+    for idx, (key, label) in enumerate(source_labels.items()):
+        if idx > 0:
+            status_text.append("  |  ", style="dim")
+        state = report.data_sources.get(key, "unknown")
+        status_text.append(f"{label}: ", style="bold white")
+        if state == "live":
+            status_text.append("LIVE", style="bold green")
+        elif state == "fallback":
+            status_text.append("FALLBACK", style="bold yellow")
+        else:
+            status_text.append(state.upper(), style="bold red")
+
+    status_text.append(f"  |  Elapsed: {report.elapsed_seconds:.2f}s", style="dim cyan")
+
+    if report.warnings:
+        status_text.append("\n")
+        for w in report.warnings:
+            status_text.append(f"\n! {w}", style="yellow")
+
+    border = "yellow" if report.warnings else "green"
+    title = "DATA SOURCES & NOTIFICATIONS" if report.warnings else "DATA SOURCES (ALL LIVE)"
+    console.print(Panel(status_text, title=title, border_style=border))
 
 
 def display_report(report: AreaAnalysisReport):
@@ -26,37 +59,40 @@ def display_report(report: AreaAnalysisReport):
     roads = report.roads
     crit = report.critical_infra
     civic = report.civic_env
+    side = bbox.side_length_km
+
+    display_notifications(report)
 
     # 1. Location & Geo Panel
     geo_text = Text()
-    geo_text.append(f"• Location Name: ", style="bold yellow")
+    geo_text.append("• Location Name: ", style="bold yellow")
     geo_text.append(f"{place.display_name}\n", style="white")
 
-    geo_text.append(f"• Admin Scope:   ", style="bold yellow")
-    admin_parts = [p for p in [place.suburb, place.city, place.district, place.state, place.country] if p]
-    geo_text.append(f"{' ➔ '.join(admin_parts) if admin_parts else 'N/A'}\n", style="cyan")
+    geo_text.append("• Admin Scope:   ", style="bold yellow")
+    admin_parts = [p for p in [place.suburb, place.city, place.district, place.state, place.country] if p and p != "Unspecified"]
+    geo_text.append(f"{' -> '.join(admin_parts) if admin_parts else 'N/A'}\n", style="cyan")
 
-    geo_text.append(f"• Coordinates:   ", style="bold yellow")
+    geo_text.append("• Coordinates:   ", style="bold yellow")
     geo_text.append(f"Center ({bbox.center_lat:.6f}, {bbox.center_lon:.6f})\n", style="green")
 
-    geo_text.append(f"• 10km Square:   ", style="bold yellow")
+    geo_text.append(f"• {side:.1f}km Square: ", style="bold yellow")
     geo_text.append(
         f"South {bbox.south:.4f}° | North {bbox.north:.4f}° | West {bbox.west:.4f}° | East {bbox.east:.4f}°\n",
-        style="bright_white"
+        style="bright_white",
     )
 
-    geo_text.append(f"• Area & Span:   ", style="bold yellow")
+    geo_text.append("• Area & Span:   ", style="bold yellow")
     elev_str = f"{place.elevation_m} m AMSL" if place.elevation_m is not None else "N/A"
     temp_str = f"{place.current_temp_c}°C ({place.weather_condition})" if place.current_temp_c is not None else "N/A"
     geo_text.append(
-        f"10.0 km × 10.0 km (Total: {bbox.area_sq_km} km²) | Elevation: {elev_str} | Weather: {temp_str}",
-        style="magenta"
+        f"{side:.1f} km x {side:.1f} km (Total: {bbox.area_sq_km} km²) | Elevation: {elev_str} | Weather: {temp_str}",
+        style="magenta",
     )
 
-    console.print(Panel(geo_text, title="📍 GEOGRAPHIC POSITION & ADMINISTRATIVE SCOPE", border_style="yellow"))
+    console.print(Panel(geo_text, title="GEOGRAPHIC POSITION & ADMINISTRATIVE SCOPE", border_style="yellow"))
 
     # 2. Table: Housing & Buildings
-    bld_table = Table(title="🏢 Housing & Built Footprint", box=box.ROUNDED, expand=True, header_style="bold blue")
+    bld_table = Table(title="Housing & Built Footprint", box=box.ROUNDED, expand=True, header_style="bold blue")
     bld_table.add_column("Category / Feature", style="cyan")
     bld_table.add_column("Count", justify="right", style="bold green")
     bld_table.add_column("Density / Context", style="dim white")
@@ -68,7 +104,7 @@ def display_report(report: AreaAnalysisReport):
     bld_table.add_row("Other / Unclassified Structures", f"{bld.other_buildings:,}", "Civic, sheds, outbuildings")
 
     # 3. Table: Roads & Mobility Network
-    road_table = Table(title="🛣️ Road Expansion & Mobility", box=box.ROUNDED, expand=True, header_style="bold magenta")
+    road_table = Table(title="Road Expansion & Mobility", box=box.ROUNDED, expand=True, header_style="bold magenta")
     road_table.add_column("Highway Network Tier", style="cyan")
     road_table.add_column("Segments", justify="right", style="bold green")
     road_table.add_column("Connectivity Role", style="dim white")
@@ -87,7 +123,7 @@ def display_report(report: AreaAnalysisReport):
     console.print(Columns([bld_table, road_table], equal=True))
 
     # 4. Table: Critical Emergency & Health Infrastructure
-    crit_table = Table(title="🚑 Critical & Emergency Infrastructure", box=box.ROUNDED, expand=True, header_style="bold red")
+    crit_table = Table(title="Critical & Emergency Infrastructure", box=box.ROUNDED, expand=True, header_style="bold red")
     crit_table.add_column("Facility", style="cyan")
     crit_table.add_column("Count", justify="right", style="bold green")
     crit_table.add_column("Operational Status", style="dim white")
@@ -101,7 +137,7 @@ def display_report(report: AreaAnalysisReport):
     crit_table.add_row("Colleges & Universities", f"{crit.colleges_universities:,}", "Higher education campuses")
 
     # 5. Table: Civic, Amenities & Natural Environment
-    civic_table = Table(title="🌳 Civic Amenities & Natural Environment", box=box.ROUNDED, expand=True, header_style="bold green")
+    civic_table = Table(title="Civic Amenities & Natural Environment", box=box.ROUNDED, expand=True, header_style="bold green")
     civic_table.add_column("Feature / Amenity", style="cyan")
     civic_table.add_column("Count", justify="right", style="bold green")
     civic_table.add_column("Ecological & Social Role", style="dim white")
@@ -125,10 +161,10 @@ def display_report(report: AreaAnalysisReport):
 
     summary_text.append("• Tactical Area Summary:   ", style="bold white")
     summary_text.append(
-        f"This 100 km² sector encompasses {bld.total_buildings:,} buildings "
+        f"This {bbox.area_sq_km} km² sector ({side:.1f} km x {side:.1f} km) encompasses {bld.total_buildings:,} buildings "
         f"and {roads.total_road_segments:,} active road segments with {crit.healthcare_total:,} healthcare sites, "
         f"{crit.emergency_services_total:,} emergency response hubs, and {civic.water_bodies_ways:,} mapped water features.",
-        style="white"
+        style="white",
     )
 
-    console.print(Panel(summary_text, title="⚡ STRATEGIC ASSESSMENT", border_style="bold magenta"))
+    console.print(Panel(summary_text, title="STRATEGIC ASSESSMENT", border_style="bold magenta"))
